@@ -1,0 +1,46 @@
+---
+title: "Homework 02 - Build better data"
+subtitle: "INFO 4940/5940 - Fall 2025"
+author: "Your name"
+date: today
+format: typst
+---
+
+# Setup
+
+Load packages and data:
+
+
+
+# Exercise 1
+
+
+
+# Exercise 2
+
+
+
+# Exercise 3
+
+
+
+# Exercise 4
+
+
+
+# Exercise 5
+
+
+
+# Exercise 6
+
+
+
+# Exercise 7
+
+
+
+# GAI self-reflection
+
+
+
