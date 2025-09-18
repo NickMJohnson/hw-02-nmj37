@@ -1,18 +1,16 @@
 ---
 title: "Homework 02 - Build better data"
 subtitle: "INFO 4940/5940 - Fall 2025"
-author: "Your name"
+author: "Nick Johnson - nmj37"
 date: today
 format: typst
 ---
 
 # Setup
 
-#Load packages and data:
+Load packages and data:
+
 ```{python}
-# | label: setup
-# | include: false
-# | cache: true
 
 import numpy as np
 import pandas as pd
@@ -21,72 +19,361 @@ import matplotlib.pyplot as plt
 from sklearn.model_selection import train_test_split, KFold, cross_validate
 from sklearn.dummy import DummyRegressor
 from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.feature_selection import VarianceThreshold
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, make_scorer
+
+RANDOM_SEED = 42
+np.random.seed(RANDOM_SEED)
 
 
+def rmse(y_true, y_pred):
+    return np.sqrt(mean_squared_error(y_true, y_pred))
 
+
+rmse_scorer = make_scorer(rmse, greater_is_better=False)
+mae_scorer = make_scorer(mean_absolute_error, greater_is_better=False)
 ```
 
 # Exercise 1
+
+Import and partition the data. Import the data and reproducibly partition it into training and test sets. Briefly justify your choice of partitioning strategy.
+
 ```{python}
-
-#  Load data 
-df = pd.read_csv("data/scorecard.csv") 
-
-# Drop columns without a target 
-df = df.dropna(subset=["debt"]).copy()
-
-
-
-# Split features and target
-target = "debt"
-X = df.drop(columns=[target])
-y = df[target].copy()
 
 RANDOM_SEED = 22
 np.random.seed(RANDOM_SEED)
+
+# Load data
+df = pd.read_csv("data/scorecard.csv")
+target = "debt"
+# Drop rows without feature (debt)
+df = df.dropna(subset=["debt"]).copy()
+
+# 3) Identify features/target and split
+id_like = ["unit_id", "name"]  # explicitly excluded later
+X = df.drop(columns=["debt"])
+y = df["debt"].copy()
 
 # Split train/test 80/20
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.20, random_state=RANDOM_SEED
 )
 
-# Show sizes 
+# Show sizes
 {
     "n_total": len(df),
     "n_train": len(X_train),
     "n_test": len(X_test),
-    "pct_test": round(len(X_test)/len(df), 3)
+    "pct_test": round(len(X_test) / len(df), 3),
 }
 
 
 ```
 
-
 # Exercise 2
+Inspect the distribution of the outcome variable debt and conduct exploratory analysis with potential features of interest. Use visualizations and summary statistics to explore the data focusing on the outcome of interest and at least five other variables. Summarize your findings.
+```{python}
+
+num_cols = [
+    "adm_rate",
+    "comp_rate",
+    "cost_net",
+    "cost_sticker",
+    "earnings_med",
+    "earnings_sd",
+    "faculty_salary_mean",
+    "faculty_full_time",
+    "pell_pct",
+    "retention_rate",
+    "median_hh_inc",
+    "act_med",
+    "sat_mean",
+    "instruct_exp",
+]
+cat_cols = [
+    "state",
+    "locale",
+    "open_admissions",
+    "pbi",
+    "test_policy",
+    "type",
+    "women_only",
+    "veteran",
+]
+
+# Quick numeric overview
+display(df[["debt"] + num_cols].describe().T)
+
+# Debt histogram
+plt.figure()
+df[target].plot(kind="hist", bins=30)
+plt.title("Distribution of median debt (2022–23)")
+plt.xlabel("Debt")
+plt.ylabel("Count")
+plt.show()
+
+# Pairwise quick looks (a few strong candidates)
+to_plot = [
+    "cost_net",
+    "cost_sticker",
+    "earnings_med",
+    "adm_rate",
+    "retention_rate",
+    "pell_pct",
+]
+fig_count = 0
+for col in to_plot:
+    plt.figure()
+    plt.scatter(df[col], df[target], alpha=0.5)
+    plt.xlabel(col)
+    plt.ylabel("debt")
+    plt.title(f"debt vs {col}")
+    plt.show()
+    fig_count += 1
+
+# Categorical: top states by mean debt (preview)
+state_debt = (
+    df.groupby("state", dropna=False)[target]
+    .mean()
+    .sort_values(ascending=False)
+    .head(10)
+    .to_frame("mean_debt")
+)
+state_debt
 
 
+```
 
 # Exercise 3
+Resample the training data and fit a null model. Resample the training data using an appropriate method (justify your choice) and fit a null model to establish a baseline of comparison. Interpret the results of the null model.
+```{python}
+
+from sklearn.model_selection import KFold, cross_validate
+from sklearn.dummy import DummyRegressor
+
+cv = KFold(n_splits=5, shuffle=True, random_state=RANDOM_SEED)
+
+# Null model predicts the training median of y
+null_model = DummyRegressor(strategy="median")
+
+# Use only numeric columns for the null baseline (simple + fast)
+X_train_num = X_train.select_dtypes(include=[np.number]).copy()
+X_train_num = X_train_num.fillna(X_train_num.median())
+
+cv_null = cross_validate(
+    null_model,
+    X_train_num,
+    y_train,
+    scoring={"RMSE": rmse_scorer, "MAE": mae_scorer},
+    cv=cv,
+    return_train_score=False,
+)
+
+null_results = {
+    "cv_RMSE_mean": -cv_null["test_RMSE"].mean(),
+    "cv_RMSE_sd":   cv_null["test_RMSE"].std(),
+    "cv_MAE_mean":  -cv_null["test_MAE"].mean(),
+    "cv_MAE_sd":    cv_null["test_MAE"].std(),
+}
+null_results
 
 
+
+
+```
 
 # Exercise 4
+Train a basic linear regression model. Train a linear regression model using all features in the dataset. Be sure to exclude unit_id and name as predictors since they are ID columns and have no predictive value. Implement the following data preprocessing steps as part of your modeling workflow:
+
+Impute missing values with arithmetic means/modes for numerical/nominal predictors, respectively
+Convert categorical variables to dummy variables
+Remove zero-variance predictors
+Remove highly collinear predictors
+Evaluate the model’s performance and compare it to the null model.
+```{python}
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.feature_selection import VarianceThreshold
+from sklearn.linear_model import Ridge
+
+# choose columns actually present
+num_cols_present = [c for c in [
+    "adm_rate","comp_rate","cost_net","cost_sticker","earnings_med","earnings_sd",
+    "faculty_salary_mean","faculty_full_time","pell_pct","retention_rate",
+    "median_hh_inc","act_med","sat_mean","instruct_exp"
+] if c in X_train.columns]
+
+cat_cols_present = [c for c in [
+    "state","locale","open_admissions","pbi","test_policy","type","women_only","veteran"
+] if c in X_train.columns]
+
+# numeric: impute -> variance filter -> scale  (order avoids 0/0 in scaling)
+num_pre = Pipeline(steps=[
+    ("impute", SimpleImputer(strategy="mean")),
+    ("varth", VarianceThreshold(0.0)),
+    ("scale", StandardScaler()),
+])
+
+# categorical: impute -> OHE -> variance filter
+cat_pre = Pipeline(steps=[
+    ("impute", SimpleImputer(strategy="most_frequent")),
+    ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+    ("varth", VarianceThreshold(0.0)),
+])
+
+pre_basic = ColumnTransformer(
+    transformers=[
+        ("num", num_pre, num_cols_present),
+        ("cat", cat_pre, cat_cols_present),
+    ],
+    remainder="drop",
+    verbose_feature_names_out=False,
+)
+
+lin_basic = Pipeline(steps=[
+    ("pre", pre_basic),
+    ("ridge", Ridge(alpha=10.0, random_state=RANDOM_SEED)),
+])
+
+# (A) quick validation split for a concrete number
+X_tr, X_val, y_tr, y_val = train_test_split(
+    X_train, y_train, test_size=0.2, random_state=RANDOM_SEED
+)
+lin_basic.fit(X_tr, y_tr)
+pred_val = lin_basic.predict(X_val)
+lin_basic_single = {"val_RMSE": rmse(y_val, pred_val), "val_MAE": mean_absolute_error(y_val, pred_val)}
+lin_basic_single
+
+# (B) OPTIONAL: 5-fold CV if you want resampled metrics (slower)
+# cv_lin = cross_validate(
+#     lin_basic, X_train, y_train,
+#     scoring={"RMSE": rmse_scorer, "MAE": mae_scorer},
+#     cv=cv, return_train_score=False
+# )
+# { "cv_RMSE_mean": -cv_lin["test_RMSE"].mean(), "cv_MAE_mean": -cv_lin["test_MAE"].mean() }
 
 
+```
 
 # Exercise 5
+Use feature engineering to improve the linear regression model. Use your exploratory analysis from Exercise 2 and domain expertise to inform additional data preprocessing/feature engineering steps that may improve model performance. Document why you decided to implement these steps. Implement these steps as part of your modeling workflow, and evaluate the model’s performance. Report your improvement over the basic linear regression model from Exercise 4 as a percentage reduction in RMSE and MAE.
+```{python}
+from sklearn.base import BaseEstimator, TransformerMixin
+import numpy as np
+import pandas as pd
 
 
+class AddFeatures(BaseEstimator, TransformerMixin):
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        df = X.copy()
+
+        def safe(s):
+            return pd.to_numeric(s, errors="coerce").fillna(0.0)
+
+        if {"cost_sticker", "cost_net"}.issubset(df.columns):
+            df["aid_amount"] = safe(df["cost_sticker"]) - safe(df["cost_net"])
+        if {"cost_net", "earnings_med"}.issubset(df.columns):
+            df["price_to_earnings"] = safe(df["cost_net"]) / (
+                safe(df["earnings_med"]) + 1e-6
+            )
+        if "adm_rate" in df.columns:
+            df["selectivity"] = 1.0 - safe(df["adm_rate"])
+        if {"retention_rate", "adm_rate"}.issubset(df.columns):
+            df["retention_x_selectivity"] = safe(df["retention_rate"]) * (
+                1.0 - safe(df["adm_rate"])
+            )
+        if {"median_hh_inc", "earnings_med"}.issubset(df.columns):
+            df["income_gap"] = safe(df["median_hh_inc"]) - safe(df["earnings_med"])
+        for col in [
+            "cost_sticker",
+            "cost_net",
+            "earnings_med",
+            "median_hh_inc",
+            "faculty_salary_mean",
+        ]:
+            if col in df.columns:
+                df[f"log1p_{col}"] = np.log1p(safe(df[col]).clip(lower=0))
+        return df
+
+
+fe_adder = AddFeatures()
+
+# Build the FE pipeline by inserting AddFeatures before the same preprocessor (reinferring numeric cols)
+X_train_fe = fe_adder.transform(X_train)
+fe_num_cols = [
+    c
+    for c in X_train_fe.columns
+    if c not in cat_cols_present + ["unit_id", "name"]
+    and pd.api.types.is_numeric_dtype(X_train_fe[c])
+]
+
+pre_fe = ColumnTransformer(
+    transformers=[
+        (
+            "num",
+            Pipeline(
+                [
+                    ("impute", SimpleImputer(strategy="mean")),
+                    ("varth", VarianceThreshold(0.0)),
+                    ("scale", StandardScaler()),
+                ]
+            ),
+            fe_num_cols,
+        ),
+        ("cat", cat_pre, cat_cols_present),
+    ],
+    remainder="drop",
+    verbose_feature_names_out=False,
+)
+
+lin_fe = Pipeline(
+    steps=[
+        ("add", fe_adder),
+        ("pre", pre_fe),
+        ("ridge", Ridge(alpha=10.0, random_state=RANDOM_SEED)),
+    ]
+)
+
+lin_fe.fit(X_tr, y_tr)
+pred_val_fe = lin_fe.predict(X_val)
+lin_fe_single = {
+    "val_RMSE": rmse(y_val, pred_val_fe),
+    "val_MAE": mean_absolute_error(y_val, pred_val_fe),
+}
+improve_pct = {
+    "RMSE_reduction_pct": 100
+    * (lin_basic_single["val_RMSE"] - lin_fe_single["val_RMSE"])
+    / lin_basic_single["val_RMSE"],
+    "MAE_reduction_pct": 100
+    * (lin_basic_single["val_MAE"] - lin_fe_single["val_MAE"])
+    / lin_basic_single["val_MAE"],
+}
+lin_fe_single, improve_pct
+
+
+```
 
 # Exercise 6
+Evaluate a random forest model. Train a random forest model. Implement any required data preprocessing but do not perform any feature engineering. Evaluate the model’s performance and compare it to the linear regression models from Exercises 4 and 5.
+```{python}
 
 
+```
 
 # Exercise 7
+Finalize your model and evaluate on the test set. Pick the best model (explain why you decided it is the best). Train it using the entire training set (not resampled) and evaluate it using the test set. How does it compare to the null model? What about the metric from the resampled training set? How effective do you find this model to be?
+```{python}
 
-
+```
 
 # GAI self-reflection
-
-
-
