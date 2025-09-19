@@ -43,6 +43,8 @@ mae_scorer = make_scorer(mean_absolute_error, greater_is_better=False)
 
 Import and partition the data. Import the data and reproducibly partition it into training and test sets. Briefly justify your choice of partitioning strategy.
 
+I partitioned the data using an 80/20 train test split with a fixed seed for reproducability. I chose 80/20 as the dataset doesn't have that many samples so this split will give us sufficient samples to train on with enough left over for final validation.
+
 ```{python}
 
 RANDOM_SEED = 22
@@ -77,6 +79,8 @@ X_train, X_test, y_train, y_test = train_test_split(
 
 # Exercise 2
 Inspect the distribution of the outcome variable debt and conduct exploratory analysis with potential features of interest. Use visualizations and summary statistics to explore the data focusing on the outcome of interest and at least five other variables. Summarize your findings.
+
+Debt is centered near $15k with a right tail; it rises with sticker/net price and falls (modestly) as median earnings rise; higher Pell% associates with higher debt, while higher retention relates to slightly lower debt. The highest mean-debt states in this sample include PA, MA, NH, RI, and CT.
 ```{python}
 
 num_cols = [
@@ -151,6 +155,8 @@ state_debt
 
 # Exercise 3
 Resample the training data and fit a null model. Resample the training data using an appropriate method (justify your choice) and fit a null model to establish a baseline of comparison. Interpret the results of the null model.
+
+I resampled with 5-fold shuffled K-Fold to balance bias/variance and use data efficiently. The null (median) baseline scored RMSE≈4856, MAE≈3873, so any useful model should beat ≈$4.9k RMSE.
 ```{python}
 
 from sklearn.model_selection import KFold, cross_validate
@@ -366,6 +372,40 @@ lin_fe_single, improve_pct
 # Exercise 6
 Evaluate a random forest model. Train a random forest model. Implement any required data preprocessing but do not perform any feature engineering. Evaluate the model’s performance and compare it to the linear regression models from Exercises 4 and 5.
 ```{python}
+from sklearn.ensemble import RandomForestRegressor
+
+rf_pre = ColumnTransformer(
+    transformers=[
+        ("num", SimpleImputer(strategy="mean"), num_cols_present),
+        (
+            "cat",
+            OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+            cat_cols_present,
+        ),
+    ],
+    remainder="drop",
+    verbose_feature_names_out=False,
+)
+
+rf = Pipeline(
+    steps=[
+        ("pre", rf_pre),
+        (
+            "rf",
+            RandomForestRegressor(
+                n_estimators=300, random_state=RANDOM_SEED, n_jobs=-1
+            ),
+        ),
+    ]
+)
+
+rf.fit(X_tr, y_tr)
+pred_val_rf = rf.predict(X_val)
+rf_single = {
+    "val_RMSE": rmse(y_val, pred_val_rf),
+    "val_MAE": mean_absolute_error(y_val, pred_val_rf),
+}
+rf_single
 
 
 ```
@@ -373,6 +413,24 @@ Evaluate a random forest model. Train a random forest model. Implement any requi
 # Exercise 7
 Finalize your model and evaluate on the test set. Pick the best model (explain why you decided it is the best). Train it using the entire training set (not resampled) and evaluate it using the test set. How does it compare to the null model? What about the metric from the resampled training set? How effective do you find this model to be?
 ```{python}
+# pick best by RMSE
+best_model = rf  # or lin_fe if it wins for you
+
+# fit on all training data (not resampled)
+best_model.fit(X_train, y_train)
+
+# evaluate on test
+test_pred = best_model.predict(X_test)
+final_test = {"test_RMSE": rmse(y_test, test_pred), "test_MAE": mean_absolute_error(y_test, test_pred)}
+
+# also compare to the null model on test
+null_model.fit(X_train_num, y_train)
+X_test_num = X_test.select_dtypes(include=[np.number]).copy()
+X_test_num = X_test_num.fillna(X_train_num.median())
+null_pred = null_model.predict(X_test_num)
+null_test = {"null_test_RMSE": rmse(y_test, null_pred), "null_test_MAE": mean_absolute_error(y_test, null_pred)}
+
+final_test, null_test
 
 ```
 
