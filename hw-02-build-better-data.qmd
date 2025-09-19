@@ -26,9 +26,8 @@ from sklearn.feature_selection import VarianceThreshold
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, make_scorer
-
-RANDOM_SEED = 42
-np.random.seed(RANDOM_SEED)
+from sklearn.linear_model import Ridge
+from sklearn.base import BaseEstimator, TransformerMixin
 
 
 def rmse(y_true, y_pred):
@@ -57,7 +56,7 @@ target = "debt"
 df = df.dropna(subset=["debt"]).copy()
 
 # 3) Identify features/target and split
-id_like = ["unit_id", "name"]  # explicitly excluded later
+id_like = ["unit_id", "name"]
 X = df.drop(columns=["debt"])
 y = df["debt"].copy()
 
@@ -80,7 +79,7 @@ X_train, X_test, y_train, y_test = train_test_split(
 # Exercise 2
 Inspect the distribution of the outcome variable debt and conduct exploratory analysis with potential features of interest. Use visualizations and summary statistics to explore the data focusing on the outcome of interest and at least five other variables. Summarize your findings.
 
-Debt is centered near $15k with a right tail; it rises with sticker/net price and falls (modestly) as median earnings rise; higher Pell% associates with higher debt, while higher retention relates to slightly lower debt. The highest mean-debt states in this sample include PA, MA, NH, RI, and CT.
+Debt is centered near $15k with a right tail; it rises with sticker/net price and slightly raises and has a wider spread as median earnings rise; higher Pell % associates with more likelihood of lower debt, while higher retention relates to slightly more debt. The mean-debt is relatively close for most states with the highest in this sample being PA, MA, NH, RI, and CT.
 ```{python}
 
 num_cols = [
@@ -110,10 +109,10 @@ cat_cols = [
     "veteran",
 ]
 
-# Quick numeric overview
+# Numeric overvie
 display(df[["debt"] + num_cols].describe().T)
 
-# Debt histogram
+# Hist for debt
 plt.figure()
 df[target].plot(kind="hist", bins=30)
 plt.title("Distribution of median debt (2022–23)")
@@ -121,7 +120,7 @@ plt.xlabel("Debt")
 plt.ylabel("Count")
 plt.show()
 
-# Pairwise quick looks (a few strong candidates)
+# Feature candidates
 to_plot = [
     "cost_net",
     "cost_sticker",
@@ -140,7 +139,7 @@ for col in to_plot:
     plt.show()
     fig_count += 1
 
-# Categorical: top states by mean debt (preview)
+# Categorical: Mean debt for top states
 state_debt = (
     df.groupby("state", dropna=False)[target]
     .mean()
@@ -159,17 +158,17 @@ Resample the training data and fit a null model. Resample the training data usin
 I resampled with 5-fold shuffled K-Fold to balance bias/variance and use data efficiently. The null (median) baseline scored RMSE≈4856, MAE≈3873, so any useful model should beat ≈$4.9k RMSE.
 ```{python}
 
-from sklearn.model_selection import KFold, cross_validate
-from sklearn.dummy import DummyRegressor
+
 
 cv = KFold(n_splits=5, shuffle=True, random_state=RANDOM_SEED)
 
-# Null model predicts the training median of y
+# Null model: Median of y
 null_model = DummyRegressor(strategy="median")
 
-# Use only numeric columns for the null baseline (simple + fast)
+# Use numeric columns for null baseline
 X_train_num = X_train.select_dtypes(include=[np.number]).copy()
 X_train_num = X_train_num.fillna(X_train_num.median())
+
 
 cv_null = cross_validate(
     null_model,
@@ -201,38 +200,36 @@ Convert categorical variables to dummy variables
 Remove zero-variance predictors
 Remove highly collinear predictors
 Evaluate the model’s performance and compare it to the null model.
-```{python}
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.impute import SimpleImputer
-from sklearn.feature_selection import VarianceThreshold
-from sklearn.linear_model import Ridge
 
-# choose columns actually present
+The linear regression model has a Root Mean Squared error of 3645, and Mean Absolute error of 2822. It performed substantially better than the null model's Root Mean Squared Error of 4865 and Mean Absolute error of 3873.
+```{python}
+
+
+# Numerical COlumns
 num_cols_present = [c for c in [
     "adm_rate","comp_rate","cost_net","cost_sticker","earnings_med","earnings_sd",
     "faculty_salary_mean","faculty_full_time","pell_pct","retention_rate",
     "median_hh_inc","act_med","sat_mean","instruct_exp"
 ] if c in X_train.columns]
-
+#Catagorical columns 
 cat_cols_present = [c for c in [
     "state","locale","open_admissions","pbi","test_policy","type","women_only","veteran"
 ] if c in X_train.columns]
 
-# numeric: impute -> variance filter -> scale  (order avoids 0/0 in scaling)
+# numeric: impute - variance filter - scale  avoid 0/0 in scaling
 num_pre = Pipeline(steps=[
     ("impute", SimpleImputer(strategy="mean")),
     ("varth", VarianceThreshold(0.0)),
     ("scale", StandardScaler()),
 ])
 
-# categorical: impute -> OHE -> variance filter
+# categorical: impute - One hot encoding - variance filter
 cat_pre = Pipeline(steps=[
     ("impute", SimpleImputer(strategy="most_frequent")),
     ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
     ("varth", VarianceThreshold(0.0)),
 ])
+
 
 pre_basic = ColumnTransformer(
     transformers=[
@@ -248,7 +245,7 @@ lin_basic = Pipeline(steps=[
     ("ridge", Ridge(alpha=10.0, random_state=RANDOM_SEED)),
 ])
 
-# (A) quick validation split for a concrete number
+# Validatio split
 X_tr, X_val, y_tr, y_val = train_test_split(
     X_train, y_train, test_size=0.2, random_state=RANDOM_SEED
 )
@@ -257,113 +254,114 @@ pred_val = lin_basic.predict(X_val)
 lin_basic_single = {"val_RMSE": rmse(y_val, pred_val), "val_MAE": mean_absolute_error(y_val, pred_val)}
 lin_basic_single
 
-# (B) OPTIONAL: 5-fold CV if you want resampled metrics (slower)
-# cv_lin = cross_validate(
-#     lin_basic, X_train, y_train,
-#     scoring={"RMSE": rmse_scorer, "MAE": mae_scorer},
-#     cv=cv, return_train_score=False
-# )
-# { "cv_RMSE_mean": -cv_lin["test_RMSE"].mean(), "cv_MAE_mean": -cv_lin["test_MAE"].mean() }
 
 
 ```
 
 # Exercise 5
 Use feature engineering to improve the linear regression model. Use your exploratory analysis from Exercise 2 and domain expertise to inform additional data preprocessing/feature engineering steps that may improve model performance. Document why you decided to implement these steps. Implement these steps as part of your modeling workflow, and evaluate the model’s performance. Report your improvement over the basic linear regression model from Exercise 4 as a percentage reduction in RMSE and MAE.
+
+For featuree engineering: 
+aid_amount = cost_sticker - cost_net (proxy for grants/aid more aid could mean less debt)
+price_to_earnings = cost_net / earnings_med (Affordability ratio - higher ratio should imply more debt)
+selectivity = 1 - adm_rate (More interpretable than adm_rate)
+retention_x_selectivity (Capture interaction student success within more selectivity)
+income_gap = median_hh_inc - earnings_med (local income vs graduation earnings - value of degree would justify more debt)
+log1p_* transforms for cost/earnings/salary feqatures that are skewed
+
+The feature engineered linear regression model improved the linear regression model to Root Mean Squared Error of 3334 (8.5% improvement over simple linear regression) and Mean Absolute Error of 2561 (9.3% Improvement over simple linear regression)
 ```{python}
-from sklearn.base import BaseEstimator, TransformerMixin
-import numpy as np
-import pandas as pd
 
 
 class AddFeatures(BaseEstimator, TransformerMixin):
+
     def fit(self, X, y=None):
         return self
 
     def transform(self, X):
         df = X.copy()
 
+        # Convert to numeric, coerce errors to NaN, then fill with 0.0
+        # so we can safely compute engineered features before the main imputer.
         def safe(s):
             return pd.to_numeric(s, errors="coerce").fillna(0.0)
 
+        # Aid_amount = cost_sticker-cost_net
         if {"cost_sticker", "cost_net"}.issubset(df.columns):
             df["aid_amount"] = safe(df["cost_sticker"]) - safe(df["cost_net"])
+
+        # price_to_earnings = cost_net/earnings_med
         if {"cost_net", "earnings_med"}.issubset(df.columns):
-            df["price_to_earnings"] = safe(df["cost_net"]) / (
-                safe(df["earnings_med"]) + 1e-6
-            )
+            df["price_to_earnings"] = safe(df["cost_net"]) / (safe(df["earnings_med"]) + 1e-6)
+
+        # Selectivity (1 - admit rate)
         if "adm_rate" in df.columns:
             df["selectivity"] = 1.0 - safe(df["adm_rate"])
+
+        # Interaction: retention_rate × selectivity
         if {"retention_rate", "adm_rate"}.issubset(df.columns):
-            df["retention_x_selectivity"] = safe(df["retention_rate"]) * (
-                1.0 - safe(df["adm_rate"])
-            )
+            df["retention_x_selectivity"] = safe(df["retention_rate"]) * (1.0 - safe(df["adm_rate"]))
+
+        # Income_gap = median_hh_inc - earnigns_med
         if {"median_hh_inc", "earnings_med"}.issubset(df.columns):
             df["income_gap"] = safe(df["median_hh_inc"]) - safe(df["earnings_med"])
-        for col in [
-            "cost_sticker",
-            "cost_net",
-            "earnings_med",
-            "median_hh_inc",
-            "faculty_salary_mean",
-        ]:
+
+        # Log1p transforms cost/earnings/salary 
+        for col in ["cost_sticker", "cost_net", "earnings_med", "median_hh_inc", "faculty_salary_mean"]:
             if col in df.columns:
                 df[f"log1p_{col}"] = np.log1p(safe(df[col]).clip(lower=0))
+
         return df
 
 
 fe_adder = AddFeatures()
 
-# Build the FE pipeline by inserting AddFeatures before the same preprocessor (reinferring numeric cols)
+
 X_train_fe = fe_adder.transform(X_train)
+#numeric columns remove name and id 
 fe_num_cols = [
-    c
-    for c in X_train_fe.columns
-    if c not in cat_cols_present + ["unit_id", "name"]
-    and pd.api.types.is_numeric_dtype(X_train_fe[c])
+    c for c in X_train_fe.columns
+    if c not in (cat_cols_present + ["unit_id", "name"])  
+    and pd.api.types.is_numeric_dtype(X_train_fe[c])      
 ]
 
+# Numeric pipe:  impute-drop zero-variance-scale
 pre_fe = ColumnTransformer(
     transformers=[
-        (
-            "num",
-            Pipeline(
-                [
-                    ("impute", SimpleImputer(strategy="mean")),
-                    ("varth", VarianceThreshold(0.0)),
-                    ("scale", StandardScaler()),
-                ]
-            ),
-            fe_num_cols,
-        ),
+        ("num", Pipeline([
+            ("impute", SimpleImputer(strategy="mean")),
+            ("varth", VarianceThreshold(0.0)),
+            ("scale", StandardScaler()),
+        ]), fe_num_cols),
+
         ("cat", cat_pre, cat_cols_present),
     ],
     remainder="drop",
     verbose_feature_names_out=False,
 )
 
-lin_fe = Pipeline(
-    steps=[
-        ("add", fe_adder),
-        ("pre", pre_fe),
-        ("ridge", Ridge(alpha=10.0, random_state=RANDOM_SEED)),
-    ]
-)
+# Final linear model with L2 regularization
+lin_fe = Pipeline(steps=[
+    ("add", fe_adder),                
+    ("pre", pre_fe),                 
+    ("ridge", Ridge(alpha=10.0, random_state=RANDOM_SEED)),
+])
 
+# Fit/evaluate on the validation split created earlier
 lin_fe.fit(X_tr, y_tr)
 pred_val_fe = lin_fe.predict(X_val)
+
 lin_fe_single = {
     "val_RMSE": rmse(y_val, pred_val_fe),
     "val_MAE": mean_absolute_error(y_val, pred_val_fe),
 }
+
+# Report % improvement vs the basic linear model 
 improve_pct = {
-    "RMSE_reduction_pct": 100
-    * (lin_basic_single["val_RMSE"] - lin_fe_single["val_RMSE"])
-    / lin_basic_single["val_RMSE"],
-    "MAE_reduction_pct": 100
-    * (lin_basic_single["val_MAE"] - lin_fe_single["val_MAE"])
-    / lin_basic_single["val_MAE"],
+    "RMSE_reduction_pct": 100 * (lin_basic_single["val_RMSE"] - lin_fe_single["val_RMSE"]) / lin_basic_single["val_RMSE"],
+    "MAE_reduction_pct": 100 * (lin_basic_single["val_MAE"] - lin_fe_single["val_MAE"]) / lin_basic_single["val_MAE"],
 }
+
 lin_fe_single, improve_pct
 
 
@@ -371,8 +369,10 @@ lin_fe_single, improve_pct
 
 # Exercise 6
 Evaluate a random forest model. Train a random forest model. Implement any required data preprocessing but do not perform any feature engineering. Evaluate the model’s performance and compare it to the linear regression models from Exercises 4 and 5.
+
+Random Forest with imputation and one hot encoding performed the best (probably because random forest captures interactions) with a Root Mean Squared Error of 3188 and a Mean Squared Error of 2386 compared to the feature engineered linear regression scores of RMSE - 3334, MAE - 2561 and the basic linear regression scores of RMSE - 4865, MAE 3873. Although the feature engineering helped in linear regression, Random Forest was likely better at capturing interaction between features. 
 ```{python}
-from sklearn.ensemble import RandomForestRegressor
+
 
 rf_pre = ColumnTransformer(
     transformers=[
@@ -412,26 +412,23 @@ rf_single
 
 # Exercise 7
 Finalize your model and evaluate on the test set. Pick the best model (explain why you decided it is the best). Train it using the entire training set (not resampled) and evaluate it using the test set. How does it compare to the null model? What about the metric from the resampled training set? How effective do you find this model to be?
-```{python}
-# pick best by RMSE
-best_model = rf  # or lin_fe if it wins for you
 
-# fit on all training data (not resampled)
+I chose random forest as it had the lowest overall Root Mean Squared Error and Mean Absolute Error. When retrained on all training data, and on the test set it scored RMSE-3372, MAE-2399 compared to the Null Models  RMSE-4895, MAE-3924 which is about a 31% RMSE improvement and 39% MAE improvement. Compared to the Random Forest model on resampled training set with RMSE - 3188 and MAE - 2386 the model had a slightly higher RMSE but overall similar performance on the generalized set. I find this model to be somewhat effective. Its error is quite high compared to the debt amounts and wouldn't be very helpful if accuracy is needed. It could however give ballpark estimates used to inform decisions. 
+```{python}
+# Random forest performwed best
+best_model = rf 
+
+# fit on training data
 best_model.fit(X_train, y_train)
 
-# evaluate on test
+# evaluate 
 test_pred = best_model.predict(X_test)
 final_test = {"test_RMSE": rmse(y_test, test_pred), "test_MAE": mean_absolute_error(y_test, test_pred)}
 
-# also compare to the null model on test
-null_model.fit(X_train_num, y_train)
-X_test_num = X_test.select_dtypes(include=[np.number]).copy()
-X_test_num = X_test_num.fillna(X_train_num.median())
-null_pred = null_model.predict(X_test_num)
-null_test = {"null_test_RMSE": rmse(y_test, null_pred), "null_test_MAE": mean_absolute_error(y_test, null_pred)}
 
-final_test, null_test
+final_test
 
 ```
 
 # GAI self-reflection
+I used chatGPT to help me gain confidence with scikitlearn and the model pipeline,and understand and solve errors as they came up. The main skills I aquired were better understand the ml workflow, feature engineering, and using pipelines/preprocessing. I believe I demonstrated mastery of the learning objectives by exploring the data and selecting some features of interest, conducting exploratory analysis on these features, implementing Kfold resampling, implementing null model, and training/evaluating on linear regression model, feature engineering on a linear regression model, and a random forest model. 
